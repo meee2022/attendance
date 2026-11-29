@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useQuery, useMutation } from "../lib/platformSession";
+import { useEffect, useState } from "react";
+import { useQuery, useMutation, useConvex } from "../lib/platformSession";
 import * as XLSX from "xlsx";
 // @ts-ignore
 import { api } from "../../convex/_generated/api";
@@ -30,7 +30,10 @@ export default function GradesAdmin() {
     const settings = useQuery(api.grades.getSettings) as any;
     const updateSettings = useMutation(api.grades.updateSettings);
     const bulkImport = useMutation(api.grades.bulkImportGrades);
-    const allGrades = useQuery(api.grades.getAllGrades) as any[] | undefined;
+    // a count for the header: read once, not re-read on every mark saved
+    const convex = useConvex();
+    const [count, setCount] = useState<number>();
+    useEffect(() => { convex.query(api.grades.getAllGrades, {}).then((rows: any) => setCount(rows.length), () => {}); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
     const [tab, setTab] = useState<"import" | "config">("import");
 
     if (!settings) return <div className="flex justify-center py-10"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-qatar-maroon"/></div>;
@@ -49,7 +52,7 @@ export default function GradesAdmin() {
                             <Cog className="w-3.5 h-3.5"/>الإعدادات
                         </button>
                     </div>
-                    <span className="font-black text-white text-sm">إدارة التقييمات القصيرة · {allGrades?.length ?? 0} سجل</span>
+                    <span className="font-black text-white text-sm">إدارة التقييمات القصيرة · {count ?? "…"} سجل</span>
                 </div>
                 <div className="p-5">
                     {tab === "import" && <ImportTab onImport={bulkImport}/>}

@@ -1,6 +1,6 @@
 import { usePlatformSession } from "../lib/platformSession";
 import { useState, useMemo, useEffect, useRef } from "react";
-import { useQuery, useMutation } from "../lib/platformSession";
+import { useQuery, useMutation, useConvex } from "../lib/platformSession";
 // @ts-ignore
 import { api } from "../../convex/_generated/api";
 import {
@@ -68,17 +68,19 @@ function calcSummary(g: any, max = 20, finalOutOf = 5) {
 export default function GradesPage() {
     const settings = useQuery(api.grades.getSettings) as any;
     const meta = useQuery(api.grades.getClassesAndSubjects) as any;
-    const allGrades = useQuery(api.grades.getAllGrades) as any[] | undefined;
     const [view, setView] = useState<"entry" | "coverage" | "plan" | "student" | "class" | "analytics">("entry");
+    // Only the result tabs need the whole marks table, and only once per visit
+    const results = view === "student" || view === "class" || view === "analytics";
+    const marks = useOnce<any[]>(api.grades.getAllGrades, results);
+    const allGrades = marks.data;
 
-    if (!settings || !meta || allGrades === undefined) return <GradesLoading/>;
+    if (!settings || !meta) return <GradesLoading/>;
 
     // Entry works off the live class roster, so it is available before any mark
     // exists. Only prompt for an import when there is no class structure either.
     const hasClasses = (meta.classes?.length ?? 0) > 0;
-    const hasGrades = (allGrades?.length ?? 0) > 0;
-    const isEmpty = !hasClasses && !hasGrades;
-    const resultViewsEmpty = !hasGrades;
+    // the class list also carries any class known only from imported marks
+    const isEmpty = !hasClasses;
 
     return (
         <div dir="rtl" className="grades-page max-w-7xl mx-auto space-y-5">
@@ -110,12 +112,15 @@ export default function GradesPage() {
                     {view === "entry" && <EntryView meta={meta} settings={settings}/>}
                     {view === "coverage" && <CoverageView/>}
                     {view === "plan" && <AssessmentPlanGrid grades={settings.includedGrades ?? [10, 11]}/>}
-                    {view !== "entry" && view !== "coverage" && view !== "plan" && resultViewsEmpty ? (
+                    {results && !allGrades ? (
+                        marks.failed ? <Refresh onClick={marks.reload} failed/> : <GradesLoading/>
+                    ) : results && allGrades!.length === 0 ? (
                         <EmptyState icon={<BarChart3 className="w-6 h-6"/>}
                             title="لا توجد درجات مرصودة بعد"
                             description="ابدأ من تبويب «إدخال الدرجات» — ستظهر النتائج والتحليلات هنا فور رصد أول درجة."/>
                     ) : (
                         <>
+                            {results && <Refresh onClick={marks.reload} busy={marks.busy}/>}
                             {view === "student" && <StudentView allGrades={allGrades} settings={settings}/>}
                             {view === "class" && <ClassView allGrades={allGrades} settings={settings} meta={meta}/>}
                             {view === "analytics" && <GradesAnalyticsView allGrades={allGrades} settings={settings}/>}
@@ -125,6 +130,37 @@ export default function GradesPage() {
             )}
         </div>
     );
+}
+
+// A query read once when needed, not a live subscription: a live one re-reads
+// everything each time any teacher saves a mark.
+function useOnce<T>(ref: any, wanted: boolean) {
+    const convex = useConvex();
+    const [data, setData] = useState<T>();
+    const [failed, setFailed] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [round, setRound] = useState(0);
+    useEffect(() => {
+        if (!wanted) return;
+        let live = true;
+        setBusy(true); setFailed(false);
+        convex.query(ref, {}).then((r: any) => { if (live) setData(r); }, () => { if (live) setFailed(true); })
+            .finally(() => { if (live) setBusy(false); });
+        return () => { live = false; };
+    }, [wanted, round]);   // eslint-disable-line react-hooks/exhaustive-deps
+    return { data, failed, busy, reload: () => setRound(r => r + 1) };
+}
+
+function Refresh({ onClick, busy, failed }: { onClick: () => void; busy?: boolean; failed?: boolean }) {
+    return <div className="flex items-center justify-end gap-3 flex-wrap print:hidden">
+        <p className={`text-xs font-bold ${failed ? "text-rose-700" : "text-slate-500"}`}>
+            {failed ? "تعذّر تحميل البيانات؛ تحقق من الاتصال." : "الأرقام كما كانت وقت فتح الصفحة."}
+        </p>
+        <button type="button" onClick={onClick} disabled={busy}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border-2 border-slate-200 bg-white text-xs font-black text-slate-700 hover:border-qatar-maroon disabled:opacity-50">
+            <RotateCcw className={`w-4 h-4 ${busy ? "animate-spin" : ""}`}/>تحديث
+        </button>
+    </div>;
 }
 
 function GradesLoading() {
@@ -159,10 +195,10 @@ function ImportPrompt() {
 // ── Coverage — which class+subject sheets have no marks yet ───────────────
 function CoverageView() {
     // @ts-ignore
-    const data = useQuery(api.grades.getCoverage) as any;
+    const coverage = useOnce<any>(api.grades.getCoverage, true), data = coverage.data;
     const [mode, setMode] = useState<"subject" | "class">("subject");
 
-    if (!data) return <GradesLoading/>;
+    if (!data) return coverage.failed ? <Refresh onClick={coverage.reload} failed/> : <GradesLoading/>;
 
     if (data.totalExpected === 0) {
         return <EmptyState icon={<CircleSlash className="w-6 h-6"/>} title="لا توجد خطة دراسية بعد"
@@ -173,6 +209,7 @@ function CoverageView() {
 
     return (
         <div className="space-y-4">
+            <Refresh onClick={coverage.reload} busy={coverage.busy}/>
             <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-5 space-y-3">
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div>
@@ -348,7 +385,6 @@ function WeekBanner({ subjectName, grade }: { subjectName?: string; grade?: numb
 function EntryView({ meta, settings }: { meta: any; settings: any }) {
     const [selectedClass, setSelectedClass] = useState<string>("");
     const [selectedSubject, setSelectedSubject] = useState<string>("");
-    const importRoster = useQuery(api.grades.getClassRoster, selectedClass ? { className: selectedClass } : "skip" as any) as any[] | undefined;
     const grades = useQuery(api.grades.getGradesByClassSubject,
         selectedClass && selectedSubject ? { className: selectedClass, subjectName: selectedSubject } : "skip" as any
     ) as any[] | undefined;
@@ -409,10 +445,10 @@ function EntryView({ meta, settings }: { meta: any; settings: any }) {
             </div>
 
             <WeekBanner subjectName={selectedSubject || undefined} grade={selectedClassMeta?.grade}/>
-            {selectedClass && selectedSubject && grades && importRoster && <ScoreExcelImport
+            {selectedClass && selectedSubject && grades && <ScoreExcelImport
                 key={`import-${selectedClass}-${selectedSubject}`} mode="grades" className={selectedClass} subjectName={selectedSubject} title={selectedSubject}
                 columns={[1,2,3,4,5].map(n => ({ key: `a${n}`, label: settings.assessmentLabels?.[n-1] || `تقييم ${n}`, max: sheetMaxes?.[n-1] ?? settings.maxPerAssessment ?? 20 }))}
-                students={importRoster.filter(s => s.studentId).map(s => ({ id: s.studentId, name: s.studentName, values: grades.find(g => g.studentName.trim() === s.studentName.trim()) ?? {} }))}/>} 
+                students={grades.filter(g => g.studentId).map(g => ({ id: g.studentId, name: g.studentName, values: g }))}/>} 
 
             {/* A track with no subjects assigned yet cannot be graded at all */}
             {selectedClass && subjectsForClass.length === 0 && (

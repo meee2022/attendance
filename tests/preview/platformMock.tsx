@@ -40,6 +40,7 @@ export function useQuery(ref: any, args: any = {}) {
     const [, refresh] = useState(0);
     useEffect(() => { const fn = () => refresh(n => n+1); window.addEventListener("tasks-preview",fn); return () => window.removeEventListener("tasks-preview",fn); },[]);
     if (getFunctionName(ref).startsWith("studentOpinions:")) return opinionQuery(getFunctionName(ref), args);
+    if (/^(grades|assessmentPlan):/.test(getFunctionName(ref))) return args === "skip" ? undefined : gradesData(getFunctionName(ref));
     return getFunctionName(ref).endsWith(":manage") ? tasks : tasks.filter(t => t.isActive && (role === "admin" || t.audience.includes(role)));
 }
 export function useMutation(ref: any) { return async (args: any) => {
@@ -50,4 +51,15 @@ export function useMutation(ref: any) { return async (args: any) => {
 }; }
 
 // Read-only stand-in: exports ask the server for data the preview does not have
-export const useConvex = () => ({ query: async () => [] as any, mutation: async () => null as any });
+export const useConvex = () => ({ query: async (ref: any) => { (window as any).reads = [...((window as any).reads ?? []), getFunctionName(ref)]; return /^grades:/.test(getFunctionName(ref)) ? gradesData(getFunctionName(ref)) : [] as any; }, mutation: async () => null as any });
+
+// ?gradespage: one made-up class with marks
+const marked = ["طالب تجريبي أ", "طالب تجريبي ب"].map((studentName, i) => ({ studentId: `s${i}`, studentName, className: "12-1", grade: 12, track: "علمي", subjectName: "الفيزياء", a1: 18 - i * 4 }));
+function gradesData(name: string): any {
+    if (name === "grades:getSettings") return { maxPerAssessment: 20, includedGrades: [12], assessmentLabels: ["تقييم 1", "تقييم 2", "تقييم 3", "تقييم 4", "تقييم 5"], passPercent: 50, finalOutOf: 5, excellenceThreshold: 4.5 };
+    if (name === "grades:getClassesAndSubjects") return { classes: [{ className: "12-1", grade: 12, track: "علمي" }], trackSubjects: [{ trackKey: "12-علمي", grade: 12, track: "علمي", subjects: ["الفيزياء"] }], subjects: ["الفيزياء"], includedGrades: [12] };
+    if (name === "grades:getAllGrades" || name === "grades:getGradesByClassSubject") return marked;
+    if (name === "grades:getSheetMaxes") return [20, 20, 20, 20, 20];
+    if (name === "grades:getCoverage") return { labels: [], hasPlan: false, lateSheets: 0, cells: [], totalExpected: 1, recordedCount: 1, missing: [], bySubject: [{ subjectName: "الفيزياء", expected: 1, recorded: 1, missingClasses: [], assessments: [], assessmentsDone: 1, assessmentsStarted: 1, due: 0, lateSheets: 0 }], byClass: [] };
+    return null;
+}

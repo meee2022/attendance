@@ -142,10 +142,9 @@ export const getClassExport = query({
         };
 
         const track = cls.track ?? "عام";
-        const saved = (await ctx.db.query("studentGrades")
-            .withIndex("by_school", q => q.eq("schoolId", school._id))
-            .collect())
-            .filter(g => g.className === cls.name);
+        const saved = await ctx.db.query("studentGrades")
+            .withIndex("by_class_subject", q => q.eq("schoolId", school._id).eq("className", cls.name))
+            .collect();
 
         let subjectNames: string[];
         if (args.subjectName) {
@@ -276,7 +275,7 @@ export const getGradesByClassSubject = query({
             const existing = savedByName.get(entry.studentName.trim());
             if (existing) {
                 savedByName.delete(entry.studentName.trim());
-                return { ...existing, maxes };
+                return { ...existing, studentId: entry.studentId, maxes };
             }
             return {
                 maxes,
@@ -473,13 +472,12 @@ export const getClassRoster = query({
         const known = new Set(roster.map(r => r.studentName.trim()));
 
         // Names that only exist in imported grade rows
-        const all = await ctx.db.query("studentGrades")
-            .withIndex("by_school", q => q.eq("schoolId", school._id))
+        const inClass = await ctx.db.query("studentGrades")
+            .withIndex("by_class_subject", q => q.eq("schoolId", school._id).eq("className", args.className))
             .collect();
 
         const extras: RosterEntry[] = [];
-        for (const g of all) {
-            if (g.className !== args.className) continue;
+        for (const g of inClass) {
             const name = g.studentName.trim();
             if (known.has(name)) continue;
             known.add(name);
@@ -500,6 +498,21 @@ export const getClassRoster = query({
 // (subjects.targetClasses, set in الإعدادات › المواد والخطة الدراسية), so grade
 // entry works on a fresh year before a single mark exists. Anything found only
 // in previously imported grade rows is merged in on top.
+// One row of every (class, subject) that has marks, walking the index from one
+// pair to the next. This list is on every teacher's screen: reading all the
+// marks for it, again on each mark saved, is what ran up the database bill.
+async function firstRowPerSheet(ctx: any, schoolId: any) {
+    const found: any[] = [];
+    const next = (range: (q: any) => any) => ctx.db.query("studentGrades").withIndex("by_class_subject", range).first();
+    for (let row = await next((q: any) => q.eq("schoolId", schoolId)); row; row = await next((q: any) => q.eq("schoolId", schoolId).gt("className", row.className))) {
+        const className = row.className;
+        for (let sheet = row; sheet; sheet = await next((q: any) => q.eq("schoolId", schoolId).eq("className", className).gt("subjectName", sheet.subjectName))) {
+            found.push(sheet);
+        }
+    }
+    return found;
+}
+
 export const getClassesAndSubjects = query({
     args: {},
     handler: async (ctx) => {
@@ -550,11 +563,7 @@ export const getClassesAndSubjects = query({
         }
 
         // Merge whatever previously imported grade rows refer to
-        const all = await ctx.db.query("studentGrades")
-            .withIndex("by_school", q => q.eq("schoolId", school._id))
-            .collect();
-
-        for (const g of all) {
+        for (const g of await firstRowPerSheet(ctx, school._id)) {
             if (!g.className) continue;
             if (!included.includes(g.grade ?? 0) || isSupportClass(g.className)) continue;
             addClass(g.className, g.grade ?? 0, g.track ?? "عام");

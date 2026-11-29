@@ -56,10 +56,10 @@ export const useConvex = () => ({ query: async (ref: any) => { (window as any).r
 // ?gradespage: one made-up class with marks
 const marked = ["طالب تجريبي أ", "طالب تجريبي ب"].map((studentName, i) => ({ studentId: `s${i}`, studentName, className: "12-1", grade: 12, track: "علمي", subjectName: "الفيزياء", a1: 18 - i * 4 }));
 function gradesData(name: string): any {
-    if (name === "grades:getSettings") return { maxPerAssessment: 20, includedGrades: [12], assessmentLabels: ["تقييم 1", "تقييم 2", "تقييم 3", "تقييم 4", "تقييم 5"], passPercent: 50, finalOutOf: 5, excellenceThreshold: 4.5 };
-    if (name === "grades:getClassesAndSubjects") return { classes: [{ className: "12-1", grade: 12, track: "علمي" }], trackSubjects: [{ trackKey: "12-علمي", grade: 12, track: "علمي", subjects: ["الفيزياء"] }], subjects: ["الفيزياء"], includedGrades: [12] };
+    if (name === "grades:getSettings") return { maxPerAssessment: 20, includedGrades: [12], assessmentLabels: ["تقييم 1", "تقييم 2", "تقييم 3", "تقييم 4", "تقييم 5"], finalScoreOutOf: 5, passThreshold: 2.5, excellenceThreshold: 4.5 };
+    if (name === "grades:getClassesAndSubjects") return { classes: [{ className: "12-1", grade: 12, track: "علمي" }], trackSubjects: [{ trackKey: "12-علمي", grade: 12, track: "علمي", subjects: ["التربية الاسلامية", "الفيزياء"] }], subjects: ["التربية الاسلامية", "الفيزياء"], includedGrades: [12] };
     if (name === "grades:getAllGrades" || name === "grades:getGradesByClassSubject") return marked;
-    if (name === "grades:getSheetMaxes") return [20, 20, 20, 20, 20];
+    if (name === "grades:getSheetMaxes") return [20, 20, 20, 20, 20, 20];
     if (name === "grades:getCoverage") return { labels: [], hasPlan: false, lateSheets: 0, cells: [], totalExpected: 1, recordedCount: 1, missing: [], bySubject: [{ subjectName: "الفيزياء", expected: 1, recorded: 1, missingClasses: [], assessments: [], assessmentsDone: 1, assessmentsStarted: 1, due: 0, lateSheets: 0 }], byClass: [] };
     return null;
 }

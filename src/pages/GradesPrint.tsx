@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useParams } from "react-router-dom";
 import { useQuery } from "../lib/platformSession";
-import { computeFinalScore } from "../lib/gradeMath";
+import { ASSESSMENT_SLOTS, assessmentLabel, computeFinalScore, slotsOf } from "../lib/gradeMath";
 // @ts-ignore
 import { api } from "../../convex/_generated/api";
 
@@ -34,6 +34,9 @@ export default function GradesPrint() {
     if (!grades || !settings) return <div className="p-10 text-center">جارٍ التحميل...</div>;
 
     const cls = grades[0]?.className ?? "—";
+    // six columns as soon as one subject has six; the others' sixth is shaded
+    const countOf = (g: any) => slotsOf(settings.sixAssessments, g.grade, g.track, g.subjectName).length;
+    const columns = ASSESSMENT_SLOTS.slice(0, Math.max(5, ...grades.map(countOf)));
     const totalAvg = grades.length > 0
         ? grades.reduce((a, g) => a + calcSummary(g, settings.maxPerAssessment, settings.finalScoreOutOf).finalScore, 0) / grades.length
         : 0;
@@ -76,7 +79,7 @@ export default function GradesPrint() {
                     <thead>
                         <tr>
                             <th style={{ width: "25%" }}>المادة</th>
-                            {settings.assessmentLabels.map((l: string, i: number) => <th key={i}>{l}</th>)}
+                            {columns.map((k, i) => <th key={k}>{assessmentLabel(settings.assessmentLabels, i)}</th>)}
                             <th>المجموع<br/>من المرصود</th>
                             <th>الدرجة<br/>من {settings.finalScoreOutOf}</th>
                         </tr>
@@ -89,9 +92,9 @@ export default function GradesPrint() {
                             return (
                                 <tr key={g._id}>
                                     <td style={{ textAlign: "right", fontWeight: 900 }}>{g.subjectName}</td>
-                                    {(["a1", "a2", "a3", "a4", "a5"] as const).map(k => (
-                                        <td key={k}>{formatGrade(g[k])}</td>
-                                    ))}
+                                    {columns.map((k, i) => i < countOf(g)
+                                        ? <td key={k}>{formatGrade(g[k])}</td>
+                                        : <td key={k} title="لا ينطبق" style={{ background: "#cbd5e1" }}/>)}
                                     <td style={{ fontWeight: 900 }}>{s.cnt > 0 ? s.total : "—"}</td>
                                     <td style={{ fontWeight: 900, color: s.cnt === 0 ? "#94a3b8" : isExcellent ? "#10b981" : isPass ? "#3b82f6" : "#ef4444" }}>
                                         {s.cnt > 0 ? s.finalScore.toFixed(2) : "—"}
@@ -101,6 +104,8 @@ export default function GradesPrint() {
                         })}
                     </tbody>
                 </table>
+                {columns.length > 5 && grades.some(g => countOf(g) === 5) &&
+                    <p style={{ margin: "4px 0 0", fontSize: 9, color: "#64748b", fontWeight: 700 }}>الخانة المظللة: المادة لها 5 تقييمات قصيرة.</p>}
 
                 <div className="summary">
                     <p style={{ margin: 0, fontSize: 11, fontWeight: 700, opacity: 0.9 }}>المعدل العام</p>

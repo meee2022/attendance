@@ -1,5 +1,6 @@
 import { memberMutation } from "./platformAccess";
 import { v } from "convex/values";
+import { slotsOf } from "../src/lib/gradeMath";
 
 const value = v.union(v.number(), v.string(), v.null());
 export const save = memberMutation({
@@ -25,6 +26,7 @@ export const save = memberMutation({
         const saved: any[] = args.mode === "diagnostics"
             ? await ctx.db.query("diagnosticScores").withIndex("by_test_class", q => q.eq("testId", test!._id).eq("className", cls.name)).collect()
             : await ctx.db.query("studentGrades").withIndex("by_class_subject", q => q.eq("schoolId", school._id).eq("className", cls.name).eq("subjectName", args.subjectName!)).collect();
+        const slots: string[] = args.mode === "grades" ? slotsOf(settings?.sixAssessments, cls.grade, cls.track ?? "عام", args.subjectName!) : [];
         let changed = 0, skipped = 0;
         for (const row of args.rows) {
             const student = students.find(s => s._id === row.studentId);
@@ -39,7 +41,7 @@ export const save = memberMutation({
             for (const cell of row.cells) {
                 const q = test?.questions.find(x => String(x.n) === cell.key);
                 const max = args.mode === "diagnostics" ? q?.maxMark : sheetMax?.[cell.key] ?? settings?.maxPerAssessment ?? 20;
-                if (max === undefined || !Number.isFinite(max) || max <= 0 || cell.max !== max || args.mode === "grades" && !/^a[1-5]$/.test(cell.key)) throw new Error("تغير توزيع الدرجات أو العمود غير صحيح؛ أعد المعاينة");
+                if (max === undefined || !Number.isFinite(max) || max <= 0 || cell.max !== max || args.mode === "grades" && !slots.includes(cell.key)) throw new Error("تغير توزيع الدرجات أو العمود غير صحيح؛ أعد المعاينة");
                 if (cell.value === null || typeof cell.value === "number" && (!Number.isFinite(cell.value) || cell.value < 0 || cell.value > max) || typeof cell.value === "string" && (args.mode !== "grades" || !["absent", "excused"].includes(cell.value))) throw new Error("توجد درجة غير صالحة أو تتجاوز الدرجة النهائية");
                 if ((original[cell.key] ?? null) !== cell.expected) throw new Error("تغيرت درجات طالب بعد المعاينة؛ أعد المعاينة قبل الحفظ");
                 if (!args.overwrite && (original[cell.key] != null || existing?.isAbsent)) { skipped++; continue; }

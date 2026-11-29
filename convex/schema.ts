@@ -279,7 +279,7 @@ export default defineSchema({
       .index("by_role", ["schoolId", "role"]),
 
     // ── نظام رصد الدرجات (Grade Tracking) ─────────────────────────────────
-    // كل صف من الجدول = درجات طالب واحد في مادة واحدة (5 تقييمات)
+    // كل صف من الجدول = درجات طالب واحد في مادة واحدة (5 أو 6 تقييمات حسب النصاب)
     studentGrades: defineTable({
         schoolId: v.id("schools"),
         studentId: v.optional(v.id("students")),  // مرتبط بالطالب الأصلي إن وجد
@@ -288,12 +288,13 @@ export default defineSchema({
         grade: v.number(),                        // 10 أو 11
         track: v.string(),                        // عام · علمي · أدبي · تكنولوجي
         subjectName: v.string(),                  // اسم المادة
-        // 5 تقييمات: number | "absent" | "excused" | null
+        // التقييمات: number | "absent" | "excused" | null · a6 للمواد ذات 4 حصص فأكثر
         a1: v.optional(v.union(v.number(), v.string())),
         a2: v.optional(v.union(v.number(), v.string())),
         a3: v.optional(v.union(v.number(), v.string())),
         a4: v.optional(v.union(v.number(), v.string())),
         a5: v.optional(v.union(v.number(), v.string())),
+        a6: v.optional(v.union(v.number(), v.string())),
         notes: v.optional(v.string()),
         updatedAt: v.number(),
         updatedBy: v.optional(v.string()),
@@ -313,6 +314,7 @@ export default defineSchema({
         a3: v.optional(v.number()),
         a4: v.optional(v.number()),
         a5: v.optional(v.number()),
+        a6: v.optional(v.number()),
         updatedAt: v.number(),
         updatedBy: v.optional(v.string()),
     }).index("by_class_subject", ["schoolId", "className", "subjectName"])
@@ -325,7 +327,9 @@ export default defineSchema({
         finalScoreOutOf: v.number(),        // افتراضي 5
         passThreshold: v.number(),          // حد النجاح من finalScoreOutOf (افتراضي 2.5)
         excellenceThreshold: v.number(),    // حد التميز (افتراضي 4.5)
-        assessmentLabels: v.array(v.string()), // ["تقييم 1", ..., "تقييم 5"]
+        assessmentLabels: v.array(v.string()), // ["تقييم 1", ..., "تقييم 6"]
+        // كشوف الستة تقييمات: "11-علمي|الفيزياء" — غير المحدد يأخذ الخطة الافتراضية
+        sixAssessments: v.optional(v.array(v.string())),
         // الصفوف المشمولة بالتقييمات القصيرة (الصف 12 مثلاً ليس له تقييمات قصيرة)
         includedGrades: v.optional(v.array(v.number())),
     }).index("by_school", ["schoolId"]),

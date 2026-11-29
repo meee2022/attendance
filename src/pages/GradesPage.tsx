@@ -15,7 +15,7 @@ import { GradesExportButtons } from "../components/ExportButtons";
 import { assessmentIndexOf, dueByNow, weeksFor } from "../lib/planMath";
 import AssessmentPlanGrid from "../components/AssessmentPlanGrid";
 import ScoreExcelImport from "../components/ScoreExcelImport";
-import { computeFinalScore } from "../lib/gradeMath";
+import { computeFinalScore, ASSESSMENT_SLOTS, assessmentLabel, slotsOf, type AssessmentSlot } from "../lib/gradeMath";
 
 type GradeValue = number | "absent" | "excused" | null;
 
@@ -87,7 +87,7 @@ export default function GradesPage() {
             {/* Header */}
             <PageHeader icon={<GraduationCap className="w-5 h-5"/>} title="التقييمات القصيرة"
                 subtitle="إدخال التقييمات ومتابعة نتائج الطلاب والفصول">
-                <span className="grades-header-note">{settings.assessmentLabels?.length ?? 5} تقييمات · {settings.maxPerAssessment} درجة لكل تقييم</span>
+                <span className="grades-header-note">5 أو 6 تقييمات حسب نصاب المادة · {settings.maxPerAssessment} درجة لكل تقييم</span>
             </PageHeader>
             <div className="grades-tabs" role="group" aria-label="طرق عرض الدرجات">
                 {([
@@ -291,21 +291,21 @@ function CoverageView() {
                                         <td className="px-3 py-2 text-right">
                                             <div className="flex flex-wrap gap-1 justify-end">
                                                 {(row.assessments ?? []).map((a: any, i: number) => {
-                                                    const full = a.sheets === row.expected;
+                                                    const full = a.sheets === a.of;
                                                     return (
-                                                        <span key={a.slot} title={`${a.label} — مرصود في ${a.sheets} من ${row.expected}`}
+                                                        <span key={a.slot} title={`${a.label} — مرصود في ${a.sheets} من ${a.of}`}
                                                             className={`px-1.5 py-0.5 rounded-md font-black text-[10px] ${
                                                                 full ? "bg-emerald-50 text-emerald-700"
                                                                      : a.sheets === 0 ? "bg-slate-100 text-slate-400"
                                                                      : "bg-amber-100 text-amber-800"}`}>
                                                             {i + 1}
-                                                            <span className="font-bold opacity-70"> {a.sheets}/{row.expected}</span>
+                                                            <span className="font-bold opacity-70"> {a.sheets}/{a.of}</span>
                                                         </span>
                                                     );
                                                 })}
                                             </div>
                                             <p className="text-[10px] font-bold text-slate-400 mt-1">
-                                                {row.assessmentsDone} من 5 تقييمات مكتملة
+                                                {row.assessmentsDone} من {(row.assessments ?? []).length} تقييمات مكتملة
                                                 {row.assessmentsStarted > row.assessmentsDone
                                                     ? ` · ${row.assessmentsStarted - row.assessmentsDone} قيد الرصد` : ""}
                                                 {data.hasPlan ? ` · المستحق حتى اليوم ${row.due}` : ""}
@@ -342,7 +342,7 @@ function CoverageView() {
 
 // ── Entry View — Spreadsheet-like grade input ─────────────────────────────
 // The week the school is in, and whether this subject owes an assessment now.
-function WeekBanner({ subjectName, grade }: { subjectName?: string; grade?: number }) {
+function WeekBanner({ subjectName, grade, total = 5 }: { subjectName?: string; grade?: number; total?: number }) {
     // @ts-ignore
     const plan = useQuery(api.assessmentPlan.getPlan) as any;
     if (!plan || !plan.weeks?.length || plan.currentWeek == null) return null;
@@ -350,7 +350,7 @@ function WeekBanner({ subjectName, grade }: { subjectName?: string; grade?: numb
     const weeks: number[] = weeksFor(plan.entries, subjectName, grade);
     const dueNow = subjectName ? weeks.includes(plan.currentWeek) : false;
     const index = subjectName ? assessmentIndexOf(plan.entries, subjectName, grade, plan.currentWeek) : null;
-    const due = dueByNow(plan.weeks, plan.entries, subjectName, grade);
+    const due = dueByNow(plan.weeks, plan.entries, subjectName, grade, total);
 
     return (
         <div className={`rounded-2xl border p-3 flex items-center gap-3 flex-wrap text-xs font-bold ${
@@ -377,7 +377,7 @@ function WeekBanner({ subjectName, grade }: { subjectName?: string; grade?: numb
                         : "انتهت تقييمات الفصل"}
                 </span>
             )}
-            <span className="text-slate-400">المستحق حتى اليوم: {due} من 5</span>
+            <span className="text-slate-400">المستحق حتى اليوم: {due} من {total}</span>
         </div>
     );
 }
@@ -408,6 +408,8 @@ function EntryView({ meta, settings }: { meta: any; settings: any }) {
 
     const selectedClassMeta = classes.find((c: any) => c.className === selectedClass);
     const subjectsForClass = subjectsFor(selectedClass);
+    // five or six assessment columns, by the subject's periods in this grade and track
+    const slots = slotsOf(settings.sixAssessments, selectedClassMeta?.grade, selectedClassMeta?.track, selectedSubject);
 
     // Moving between classes keeps the chosen subject — teachers grade the same
     // subject across several sections — unless the new track does not offer it.
@@ -444,10 +446,10 @@ function EntryView({ meta, settings }: { meta: any; settings: any }) {
                 </div>
             </div>
 
-            <WeekBanner subjectName={selectedSubject || undefined} grade={selectedClassMeta?.grade}/>
+            <WeekBanner subjectName={selectedSubject || undefined} grade={selectedClassMeta?.grade} total={slots.length}/>
             {selectedClass && selectedSubject && grades && <ScoreExcelImport
                 key={`import-${selectedClass}-${selectedSubject}`} mode="grades" className={selectedClass} subjectName={selectedSubject} title={selectedSubject}
-                columns={[1,2,3,4,5].map(n => ({ key: `a${n}`, label: settings.assessmentLabels?.[n-1] || `تقييم ${n}`, max: sheetMaxes?.[n-1] ?? settings.maxPerAssessment ?? 20 }))}
+                columns={slots.map((key, i) => ({ key, label: assessmentLabel(settings.assessmentLabels, i), max: sheetMaxes?.[i] ?? settings.maxPerAssessment ?? 20 }))}
                 students={grades.filter(g => g.studentId).map(g => ({ id: g.studentId, name: g.studentName, values: g }))}/>} 
 
             {/* A track with no subjects assigned yet cannot be graded at all */}
@@ -467,6 +469,7 @@ function EntryView({ meta, settings }: { meta: any; settings: any }) {
             {selectedClass && selectedSubject && (grades === undefined ? <GradesLoading/> :
                 <GradesGrid
                     key={`${selectedClass}|${selectedSubject}`}
+                    slots={slots}
                     grades={grades ?? []}
                     settings={settings}
                     classMeta={selectedClassMeta}
@@ -485,7 +488,7 @@ function EntryView({ meta, settings }: { meta: any; settings: any }) {
                             ...data.values,
                         });
                     }}
-                    onFill={async (which: "a1" | "a2" | "a3" | "a4" | "a5", value: number, studentNames: string[], overwrite: boolean) =>
+                    onFill={async (which: AssessmentSlot, value: number, studentNames: string[], overwrite: boolean) =>
                         await fillColumn({
                             className: selectedClass,
                             subjectName: selectedSubject,
@@ -494,7 +497,7 @@ function EntryView({ meta, settings }: { meta: any; settings: any }) {
                             which, value, studentNames, overwrite,
                         })
                     }
-                    onUndoFill={async (which: "a1" | "a2" | "a3" | "a4" | "a5", entries: any[]) =>
+                    onUndoFill={async (which: AssessmentSlot, entries: any[]) =>
                         await restoreColumn({
                             className: selectedClass,
                             subjectName: selectedSubject,
@@ -509,13 +512,14 @@ function EntryView({ meta, settings }: { meta: any; settings: any }) {
     );
 }
 
-export function GradesGrid({ grades, settings, classMeta, subjectName, onUpdate, onFill, onUndoFill, maxes, onSetMax }: any) {
+export function GradesGrid({ grades, settings, classMeta, subjectName, onUpdate, onFill, onUndoFill, maxes, onSetMax, slots = ASSESSMENT_SLOTS.slice(0, 5) }: any) {
     const [search, setSearch] = useState("");
     const [savingMap, setSavingMap] = useState<Record<string, boolean>>({});
     const [savedMap, setSavedMap] = useState<Record<string, boolean>>({});
     // Each assessment has its own total; the school default until the teacher changes it
     const maxOf = (field: string): number => maxes?.[Number(field.slice(1)) - 1] ?? settings.maxPerAssessment;
-    const maxesByField = Object.fromEntries(["a1", "a2", "a3", "a4", "a5"].map(f => [f, maxOf(f)]));
+    const fields: AssessmentSlot[] = slots;
+    const maxesByField = Object.fromEntries(fields.map(f => [f, maxOf(f)]));
     const [maxDraft, setMaxDraft] = useState<Record<string, string>>({});
     const [maxError, setMaxError] = useState("");
     const saveMax = async (field: string) => {
@@ -530,7 +534,7 @@ export function GradesGrid({ grades, settings, classMeta, subjectName, onUpdate,
         catch (e: any) { setMaxError((typeof e?.data === "string" ? e.data : "") || "تعذّر تغيير الدرجة الكلية"); }
     };
     const finalOutOf = settings.finalScoreOutOf;
-    const labels = settings.assessmentLabels;
+    const labels = fields.map((_, i) => assessmentLabel(settings.assessmentLabels, i));
 
     // What the teacher has typed and the server has not confirmed yet. Saved
     // marks are read straight from `grades`; this buffer is never rebuilt from
@@ -663,11 +667,11 @@ export function GradesGrid({ grades, settings, classMeta, subjectName, onUpdate,
         if (e.key === "Enter" || e.key === "Tab") {
             e.preventDefault();
             const next = e.shiftKey ? fieldIdx - 1 : fieldIdx + 1;
-            if (next >= 0 && next < 5) {
+            if (next >= 0 && next < fields.length) {
                 const target = document.querySelector<HTMLInputElement>(`input[data-grade-cell="${studentIdx}-${next}"]`);
                 target?.focus();
                 target?.select();
-            } else if (next === 5 && studentIdx < filtered.length - 1) {
+            } else if (next === fields.length && studentIdx < filtered.length - 1) {
                 const target = document.querySelector<HTMLInputElement>(`input[data-grade-cell="${studentIdx + 1}-0"]`);
                 target?.focus();
                 target?.select();
@@ -792,11 +796,7 @@ export function GradesGrid({ grades, settings, classMeta, subjectName, onUpdate,
                         )}
                         {filtered.map((g: any, idx: number) => {
                             const summary = calcSummary({
-                                a1: cleanParse(shown(g, "a1"), maxOf("a1")),
-                                a2: cleanParse(shown(g, "a2"), maxOf("a2")),
-                                a3: cleanParse(shown(g, "a3"), maxOf("a3")),
-                                a4: cleanParse(shown(g, "a4"), maxOf("a4")),
-                                a5: cleanParse(shown(g, "a5"), maxOf("a5")),
+                                ...Object.fromEntries(fields.map(f => [f, cleanParse(shown(g, f), maxOf(f))])),
                                 maxes: maxesByField,
                             }, settings.maxPerAssessment, finalOutOf);
                             const isPass = summary.finalScore >= settings.passThreshold;
@@ -808,7 +808,7 @@ export function GradesGrid({ grades, settings, classMeta, subjectName, onUpdate,
                                     <td className="sticky right-0 bg-white px-3 py-1 text-right font-bold text-slate-700 border-l border-slate-200 max-w-[220px] whitespace-normal">
                                         {g.studentName}
                                     </td>
-                                    {(["a1", "a2", "a3", "a4", "a5"] as const).map((field, fieldIdx) => {
+                                    {fields.map((field, fieldIdx) => {
                                         const cellKey = `${g.studentName}|${field}`;
                                         const isSaving = savingMap[cellKey];
                                         const isSaved = savedMap[cellKey];
@@ -913,6 +913,9 @@ function StudentView({ allGrades, settings }: any) {
     }
 
     const studentGrades = allGrades.filter((g: any) => g.studentName === selected);
+    // six columns as soon as one subject has six; the others' sixth is shaded
+    const countOf = (g: any) => slotsOf(settings.sixAssessments, g.grade, g.track, g.subjectName).length;
+    const columns = ASSESSMENT_SLOTS.slice(0, Math.max(5, ...studentGrades.map(countOf)));
     const cls = studentGrades[0]?.className;
     const overallAvg = studentGrades.length > 0
         ? studentGrades.reduce((a: number, g: any) => a + calcSummary(g, settings.maxPerAssessment, settings.finalScoreOutOf).finalScore, 0) / studentGrades.length
@@ -982,8 +985,8 @@ function StudentView({ allGrades, settings }: any) {
                         <thead className="bg-slate-50">
                             <tr>
                                 <th className="px-3 py-2 text-right font-semibold text-slate-500">المادة</th>
-                                {settings.assessmentLabels.map((l: string, i: number) => (
-                                    <th key={i} className="px-2 py-2 text-center font-semibold text-slate-500">{l}</th>
+                                {columns.map((k, i) => (
+                                    <th key={k} className="px-2 py-2 text-center font-semibold text-slate-500">{assessmentLabel(settings.assessmentLabels, i)}</th>
                                 ))}
                                 <th className="px-2 py-2 text-center font-semibold text-qatar-maroon">المجموع</th>
                                 <th className="px-2 py-2 text-center font-semibold text-qatar-maroon">من {settings.finalScoreOutOf}</th>
@@ -997,11 +1000,11 @@ function StudentView({ allGrades, settings }: any) {
                                 return (
                                     <tr key={g._id} className="border-t border-slate-100">
                                         <td className="px-3 py-2 text-right font-semibold text-slate-700">{g.subjectName}</td>
-                                        {(["a1", "a2", "a3", "a4", "a5"] as const).map(field => (
+                                        {columns.map((field, i) => i < countOf(g) ? (
                                             <td key={field} className="px-2 py-2 text-center font-bold text-slate-600">
                                                 {formatGrade(g[field]) || "—"}
                                             </td>
-                                        ))}
+                                        ) : <td key={field} title="لا ينطبق: المادة لها 5 تقييمات" className="bg-slate-200"/>)}
                                         <td className="px-2 py-2 text-center font-semibold text-slate-700">{s.cnt > 0 ? s.total : "—"}</td>
                                         <td className="px-2 py-2 text-center font-semibold"
                                             style={{ color: s.cnt === 0 ? "#94a3b8" : isExcellent ? "#10b981" : isPass ? "#3b82f6" : "#ef4444" }}>
@@ -1113,7 +1116,7 @@ function GradesAnalyticsView({ allGrades, settings }: any) {
     let excellent = 0, pass = 0, fail = 0;
 
     for (const g of allGrades) {
-        for (const k of ["a1", "a2", "a3", "a4", "a5"] as const) {
+        for (const k of ASSESSMENT_SLOTS) {
             const v = g[k];
             if (typeof v === "number") gradedCount++;
             else if (v === "absent") absentCount++;

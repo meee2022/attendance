@@ -9,6 +9,7 @@ import { SIGNATURE_LINES } from "../lib/excelExport";
 import {
     GRADE_LABELS, assessmentLabelsOf, classSummary, formatMark, statusOf, summaryOf,
 } from "../lib/gradesExport";
+import { ASSESSMENT_SLOTS } from "../lib/gradeMath";
 
 // Printable copy of a class's short assessments — a page per subject, plus a
 // class summary when every subject is exported. Opened from the export button
@@ -49,7 +50,6 @@ export default function GradesSheetPrint() {
     if (!data) return <Message text="الشعبة غير موجودة."/>;
 
     const settings = data.settings;
-    const labels = assessmentLabelsOf(settings);
     const school = printableSchoolName(data.schoolName);
     const grade = GRADE_LABELS[data.grade] ?? data.grade;
     const multi = data.sheets.length > 1;
@@ -143,7 +143,9 @@ export default function GradesSheetPrint() {
                 </section>
             )}
 
-            {data.sheets.map((sheet: any) => (
+            {data.sheets.map((sheet: any) => {
+                const labels = assessmentLabelsOf(settings, sheet.maxes?.length);
+                return (
                 <section key={sheet.subjectName} className="page p-5">
                     {head(`كشف التقييمات القصيرة — ${sheet.subjectName}`)}
                     <table className="grid">
@@ -169,7 +171,7 @@ export default function GradesSheetPrint() {
                                         <td className="c">{i + 1}</td>
                                         <td className="c" style={{ fontSize: "10px" }}>{st.nationalId}</td>
                                         <td style={{ fontWeight: 700 }}>{st.studentName}</td>
-                                        {(["a1", "a2", "a3", "a4", "a5"] as const).map(k => {
+                                        {ASSESSMENT_SLOTS.slice(0, labels.length).map(k => {
                                             const mark = formatMark(st[k]);
                                             return (
                                                 <td key={k} className="c" style={
@@ -198,7 +200,8 @@ export default function GradesSheetPrint() {
                     </p>
                     {signatures}
                 </section>
-            ))}
+                );
+            })}
         </div>
     );
 }

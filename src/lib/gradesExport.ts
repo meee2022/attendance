@@ -1,14 +1,12 @@
 import type { ExcelCell, ExcelSheetSpec, ExcelTone } from "./excelExport";
 import { SIGNATURE_LINES } from "./excelExport";
 import { printableSchoolName } from "./brand";
-import { computeFinalScore } from "./gradeMath";
+import { ASSESSMENT_SLOTS, assessmentLabel, computeFinalScore } from "./gradeMath";
 
 // Turns grades.getClassExport into sheets. The arithmetic mirrors the entry
 // grid exactly, so the archived file says what the teacher saw on screen.
 
 export const GRADE_LABELS: Record<number, string> = { 10: "العاشر", 11: "الحادي عشر", 12: "الثاني عشر" };
-
-const SLOTS = ["a1", "a2", "a3", "a4", "a5"] as const;
 
 export type GradeSettings = {
     maxPerAssessment: number;
@@ -18,8 +16,9 @@ export type GradeSettings = {
     assessmentLabels: string[];
 };
 
-export function assessmentLabelsOf(settings: GradeSettings): string[] {
-    return SLOTS.map((_, i) => settings.assessmentLabels?.[i]?.trim() || `تقييم ${i + 1}`);
+// The headings of one sheet: as many as it has totals (five or six)
+export function assessmentLabelsOf(settings: GradeSettings, count = 5): string[] {
+    return ASSESSMENT_SLOTS.slice(0, count).map((_, i) => assessmentLabel(settings.assessmentLabels, i));
 }
 
 export function formatMark(v: unknown): ExcelCell {
@@ -89,18 +88,19 @@ export function classSummary(data: any) {
 
 export function buildGradesSheets(data: any): ExcelSheetSpec[] {
     const settings: GradeSettings = data.settings;
-    const labels = assessmentLabelsOf(settings);
     const school = printableSchoolName(data.schoolName);
     const grade = GRADE_LABELS[data.grade] ?? String(data.grade);
     const exportedAt = new Date().toLocaleString("ar-EG");
     const classLine = `${school} · الصف ${grade} · الشعبة ${data.className} (${data.track})`;
 
     const firstMark = 3;
-    const lastMark = firstMark + SLOTS.length - 1;
-    const finalCol = lastMark + 2;
-    const statusCol = finalCol + 1;
 
-    const sheets: ExcelSheetSpec[] = data.sheets.map((sheet: any): ExcelSheetSpec => ({
+    const sheets: ExcelSheetSpec[] = data.sheets.map((sheet: any): ExcelSheetSpec => {
+        const labels = assessmentLabelsOf(settings, sheet.maxes?.length);
+        const lastMark = firstMark + labels.length - 1;
+        const finalCol = lastMark + 2;
+        const statusCol = finalCol + 1;
+        return {
         name: sheet.subjectName,
         title: `كشف التقييمات القصيرة — ${sheet.subjectName}`,
         meta: [
@@ -125,7 +125,7 @@ export function buildGradesSheets(data: any): ExcelSheetSpec[] {
                 i + 1,
                 st.nationalId || null,
                 st.studentName,
-                ...SLOTS.map(k => formatMark(st[k])),
+                ...ASSESSMENT_SLOTS.slice(0, labels.length).map(k => formatMark(st[k])),
                 sm.hasAny ? sm.sum : null,
                 sm.hasAny ? sm.finalScore : null,
                 statusOf(sm, settings).label,
@@ -147,7 +147,8 @@ export function buildGradesSheets(data: any): ExcelSheetSpec[] {
             `الدرجة النهائية = مجموع درجات التقييمات المرصودة ÷ مجموع درجاتها الكلية × ${settings.finalScoreOutOf} · الغائب يُحتسب صفراً والمعذور لا يدخل في الحساب`,
         ],
         signatures: SIGNATURE_LINES,
-    }));
+        };
+    });
 
     if (data.sheets.length > 1) {
         const summary = classSummary(data);

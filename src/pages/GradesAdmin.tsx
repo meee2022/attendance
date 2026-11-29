@@ -3,6 +3,7 @@ import { useQuery, useMutation, useConvex } from "../lib/platformSession";
 import * as XLSX from "xlsx";
 // @ts-ignore
 import { api } from "../../convex/_generated/api";
+import { ASSESSMENT_SLOTS, DEFAULT_SIX, assessmentLabel, sixKey } from "../lib/gradeMath";
 import { Upload, Save, Trash2, RotateCcw, Settings as Cog, Download, AlertCircle, CheckCircle2, FileSpreadsheet, Database } from "lucide-react";
 
 const KNOWN_TRACKS = ["عام", "علمي", "أدبي", "تكنولوجي"];
@@ -178,7 +179,7 @@ function ImportTab({ onImport }: { onImport: any }) {
                 <ul className="list-disc pr-4 mt-2 space-y-0.5 font-medium">
                     <li>اسم الملف يحدّد المرحلة والمسار تلقائياً (مثل "حادي عشر-علمي")</li>
                     <li>كل ورقة في الملف = مادة دراسية</li>
-                    <li>الأعمدة: م · الاسم · الصف · 5 تقييمات</li>
+                    <li>الأعمدة: م · الاسم · الصف · 5 تقييمات (التقييم السادس يُستورد من صفحة إدخال الدرجات)</li>
                     <li>القيم الخاصة: غ (غياب) · معذور</li>
                 </ul>
             </div>
@@ -246,7 +247,11 @@ function ConfigTab({ settings, onUpdate }: { settings: any; onUpdate: any }) {
     const [final, setFinal] = useState(settings.finalScoreOutOf);
     const [pass, setPass] = useState(settings.passThreshold);
     const [excellence, setExcellence] = useState(settings.excellenceThreshold);
-    const [labels, setLabels] = useState<string[]>(settings.assessmentLabels);
+    const [labels, setLabels] = useState<string[]>(() => ASSESSMENT_SLOTS.map((_, i) => assessmentLabel(settings.assessmentLabels, i)));
+    const [six, setSix] = useState<string[]>(settings.sixAssessments ?? DEFAULT_SIX);
+    const [error, setError] = useState("");
+    const meta = useQuery(api.grades.getClassesAndSubjects) as any;
+    const toggleSix = (key: string) => setSix(p => p.includes(key) ? p.filter(k => k !== key) : [...p, key]);
     const [grades, setGrades] = useState<number[]>(settings.includedGrades ?? [10, 11, 12]);
     const [saved, setSaved] = useState(false);
 
@@ -254,14 +259,21 @@ function ConfigTab({ settings, onUpdate }: { settings: any; onUpdate: any }) {
         setGrades(p => p.includes(g) ? p.filter(x => x !== g) : [...p, g].sort((a, b) => a - b));
 
     const handleSave = async () => {
-        await onUpdate({
-            maxPerAssessment: maxA,
-            finalScoreOutOf: final,
-            passThreshold: pass,
-            excellenceThreshold: excellence,
-            assessmentLabels: labels,
-            includedGrades: grades,
-        });
+        setError("");
+        try {
+            await onUpdate({
+                maxPerAssessment: maxA,
+                finalScoreOutOf: final,
+                passThreshold: pass,
+                excellenceThreshold: excellence,
+                assessmentLabels: labels,
+                includedGrades: grades,
+                sixAssessments: six,
+            });
+        } catch (e: any) {
+            setError((typeof e?.data === "string" ? e.data : "") || "تعذّر حفظ الإعدادات");
+            return;
+        }
         setSaved(true);
         setTimeout(() => setSaved(false), 2000);
     };
@@ -313,15 +325,43 @@ function ConfigTab({ settings, onUpdate }: { settings: any; onUpdate: any }) {
             </div>
 
             <div>
-                <label className="block text-xs font-black text-slate-500 mb-2">أسماء التقييمات الـ 5</label>
-                <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                <label className="block text-xs font-black text-slate-500 mb-2">أسماء التقييمات</label>
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
                     {labels.map((l, i) => (
-                        <input key={i} value={l} onChange={e => setLabels(p => p.map((x, idx) => idx === i ? e.target.value : x))}
+                        <input key={i} value={l} aria-label={`اسم التقييم ${i + 1}`} onChange={e => setLabels(p => p.map((x, idx) => idx === i ? e.target.value : x))}
                             className="border-2 border-slate-100 rounded-xl px-3 py-2 text-sm font-bold bg-slate-50 focus:outline-none focus:border-qatar-maroon text-center"/>
                     ))}
                 </div>
             </div>
 
+            <div>
+                <p className="text-xs font-black text-slate-500 mb-1">المواد ذات الستة تقييمات</p>
+                <p className="text-[11px] text-slate-500 font-bold mb-3">
+                    المادة المظللة نصابها 4 حصص أسبوعيًا أو أكثر في هذا الصف والمسار، ولها 6 تقييمات. غير المظللة (3 حصص فأقل) لها 5.
+                </p>
+                <div className="space-y-3">
+                    {[...(meta?.trackSubjects ?? [])].filter((t: any) => t.subjects.length)
+                        .sort((a: any, b: any) => a.grade - b.grade || a.track.localeCompare(b.track, "ar")).map((t: any) => (
+                        <div key={t.trackKey} className="rounded-xl border border-slate-200 p-3">
+                            <p className="text-xs font-black text-slate-700 mb-2">الصف {GRADE_LABELS[t.grade] ?? t.grade} · {t.track}</p>
+                            <div className="flex flex-wrap gap-2">
+                                {t.subjects.map((subject: string) => {
+                                    const key = sixKey(t.grade, t.track, subject), on = six.includes(key);
+                                    return (
+                                        <button key={subject} type="button" onClick={() => toggleSix(key)} aria-pressed={on}
+                                            className={`px-3 py-2 rounded-lg text-xs font-black border-2 transition-colors ${
+                                                on ? "bg-qatar-maroon text-white border-transparent" : "bg-white text-slate-600 border-slate-200 hover:border-qatar-maroon"}`}>
+                                            {subject} · {on ? 6 : 5}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            </div>
+
+            {error && <p role="alert" className="text-xs font-bold text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">{error}</p>}
             <button onClick={handleSave}
                 className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-qatar-maroon text-white font-black text-sm hover:opacity-90">
                 {saved ? <><CheckCircle2 className="w-4 h-4"/>تم الحفظ</> : <><Save className="w-4 h-4"/>حفظ الإعدادات</>}

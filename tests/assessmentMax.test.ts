@@ -26,7 +26,7 @@ describe("an assessment marked out of more than 20", () => {
         const f = await fixture();
         await expect(f.mark("a1", 36)).rejects.toThrow("أكبر من الدرجة الكلية");
         await f.t.mutation(A.grades.setAssessmentMax, { ...f.sheet, which: "a1", max: 40 });
-        expect(await f.t.query(A.grades.getSheetMaxes, f.sheet)).toEqual([40, 20, 20, 20, 20]);
+        expect(await f.t.query(A.grades.getSheetMaxes, f.sheet)).toEqual([40, 20, 20, 20, 20, 20]);
         await f.mark("a1", 36);
         // the other assessments keep the default
         await expect(f.mark("a2", 25)).rejects.toThrow("أكبر من الدرجة الكلية");
@@ -41,7 +41,7 @@ describe("an assessment marked out of more than 20", () => {
         await expect(f.t.mutation(A.grades.setAssessmentMax, { ...f.sheet, which: "a1", max: 30 })).rejects.toThrow("أعلى من 30");
         await f.mark("a1", 18);
         await f.t.mutation(A.grades.setAssessmentMax, { ...f.sheet, which: "a1", max: 20 });
-        expect(await f.t.query(A.grades.getSheetMaxes, f.sheet)).toEqual([20, 20, 20, 20, 20]);
+        expect(await f.t.query(A.grades.getSheetMaxes, f.sheet)).toEqual([20, 20, 20, 20, 20, 20]);
         const [row] = await f.t.query(A.grades.getGradesByClassSubject, f.sheet);
         expect(row.maxes).toBeUndefined();
     });

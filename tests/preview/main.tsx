@@ -14,6 +14,7 @@ function Live() {
 import MonthlyReport from "../../src/pages/visits/MonthlyReport";
 import GradesCheck from "./GradesCheck";
 import GradesPage from "../../src/pages/GradesPage";
+import GradesAdmin from "../../src/pages/GradesAdmin";
 import { MemoryRouter } from "react-router-dom";
 import SurveyCheck from "./SurveyCheck";
 import GradeCheck from "./GradeCheck";
@@ -50,6 +51,9 @@ else
 if (new URLSearchParams(location.search).has("survey")) createRoot(document.getElementById("root")!).render(<SurveyCheck/>);
 else
 if (new URLSearchParams(location.search).has("signpreview")) createRoot(document.getElementById("root")!).render(<div dir="rtl" style={{ maxWidth: 720, margin: "auto", padding: 16 }}><FormPreview data={sample}/><p>نهاية المعاينة</p></div>);
+else
+// ?gradesadmin: the deputy's grade settings
+if (new URLSearchParams(location.search).has("gradesadmin")) createRoot(document.getElementById("root")!).render(<div style={{ padding: 12, maxWidth: 1000, margin: "auto" }}><GradesAdmin/></div>);
 else
 if (new URLSearchParams(location.search).has("gradespage")) createRoot(document.getElementById("root")!).render(<MemoryRouter><div style={{ padding: 12 }}><GradesPage/></div></MemoryRouter>);
 else

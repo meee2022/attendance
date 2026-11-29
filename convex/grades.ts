@@ -1,6 +1,7 @@
 import { memberMutation as mutation, memberQuery as query, staffMutation as adminMutation, staffQuery } from "./platformAccess";
 import { v, ConvexError } from "convex/values";
 import { dueByNow, planContext } from "./assessmentPlan";
+import { ASSESSMENT_SLOTS, DEFAULT_SIX, assessmentLabel, slotsOf } from "../src/lib/gradeMath";
 
 async function getSchool(ctx: any) {
     const sch = await ctx.db.query("schools").first();
@@ -8,8 +9,11 @@ async function getSchool(ctx: any) {
     return sch;
 }
 
-const DEFAULT_LABELS = ["تقييم 1", "تقييم 2", "تقييم 3", "تقييم 4", "تقييم 5"];
-const SLOTS = ["a1", "a2", "a3", "a4", "a5"] as const;
+const SLOTS = ASSESSMENT_SLOTS;
+const DEFAULT_LABELS = SLOTS.map((_, i) => assessmentLabel(undefined, i));
+const labelsOf = (stored?: string[]) => SLOTS.map((_, i) => assessmentLabel(stored, i));
+const slotArg = v.union(v.literal("a1"), v.literal("a2"), v.literal("a3"), v.literal("a4"), v.literal("a5"), v.literal("a6"));
+const markArg = v.optional(v.union(v.number(), v.string(), v.null()));
 const DEFAULT_INCLUDED_GRADES = [10, 11, 12];
 
 // Which grades take short assessments at all — the الثاني عشر does not.
@@ -47,7 +51,21 @@ async function sheetMaxDoc(ctx: any, schoolId: any, className: string, subjectNa
         .first();
 }
 
-// The five totals of one sheet, defaults filled in
+// A mark may only go into a column the sheet has
+async function sheetSlots(ctx: any, schoolId: any, grade: number, track: string, subjectName: string): Promise<string[]> {
+    const s = await ctx.db.query("gradeSettings")
+        .withIndex("by_school", (q: any) => q.eq("schoolId", schoolId))
+        .first();
+    return slotsOf(s?.sixAssessments, grade, track, subjectName);
+}
+
+function assertSlot(slots: string[], which: string, value: unknown) {
+    if (value !== undefined && value !== null && !slots.includes(which)) {
+        throw new ConvexError("هذه المادة لها 5 تقييمات قصيرة فقط. عدد التقييمات يُضبط من إعدادات الدرجات.");
+    }
+}
+
+// The totals of one sheet's assessments, defaults filled in
 async function sheetMaxes(ctx: any, schoolId: any, className: string, subjectName: string): Promise<Record<string, number>> {
     const fallback = await defaultMax(ctx, schoolId);
     const doc = await sheetMaxDoc(ctx, schoolId, className, subjectName);
@@ -138,7 +156,7 @@ export const getClassExport = query({
             finalScoreOutOf: stored?.finalScoreOutOf ?? 5,
             passThreshold: stored?.passThreshold ?? 2.5,
             excellenceThreshold: stored?.excellenceThreshold ?? 4.5,
-            assessmentLabels: stored?.assessmentLabels ?? DEFAULT_LABELS,
+            assessmentLabels: labelsOf(stored?.assessmentLabels),
         };
 
         const track = cls.track ?? "عام";
@@ -169,7 +187,7 @@ export const getClassExport = query({
                 .map(g => [g.studentName.trim(), g] as const));
             const marksOf = (g: any) => ({
                 a1: g?.a1 ?? null, a2: g?.a2 ?? null, a3: g?.a3 ?? null,
-                a4: g?.a4 ?? null, a5: g?.a5 ?? null,
+                a4: g?.a4 ?? null, a5: g?.a5 ?? null, a6: g?.a6 ?? null,
             });
 
             const students = roster.map(entry => {
@@ -184,7 +202,7 @@ export const getClassExport = query({
             }
             return {
                 subjectName, students,
-                maxes: SLOTS.map(slot => maxes?.[slot] ?? settings.maxPerAssessment),
+                maxes: slotsOf(stored?.sixAssessments, cls.grade, track, subjectName).map(slot => maxes?.[slot] ?? settings.maxPerAssessment),
             };
         });
 
@@ -208,7 +226,7 @@ export const getSettings = query({
         const s = await ctx.db.query("gradeSettings")
             .withIndex("by_school", q => q.eq("schoolId", school._id))
             .first();
-        if (s) return { ...s, includedGrades: s.includedGrades ?? DEFAULT_INCLUDED_GRADES };
+        if (s) return { ...s, assessmentLabels: labelsOf(s.assessmentLabels), sixAssessments: s.sixAssessments ?? DEFAULT_SIX, includedGrades: s.includedGrades ?? DEFAULT_INCLUDED_GRADES };
         return {
             schoolId: school._id,
             maxPerAssessment: 20,
@@ -216,6 +234,7 @@ export const getSettings = query({
             passThreshold: 2.5,
             excellenceThreshold: 4.5,
             assessmentLabels: DEFAULT_LABELS,
+            sixAssessments: DEFAULT_SIX,
             includedGrades: DEFAULT_INCLUDED_GRADES,
         };
     },
@@ -229,12 +248,27 @@ export const updateSettings = adminMutation({
         excellenceThreshold: v.optional(v.number()),
         assessmentLabels: v.optional(v.array(v.string())),
         includedGrades: v.optional(v.array(v.number())),
+        sixAssessments: v.optional(v.array(v.string())),
     },
     handler: async (ctx, args) => {
         const school = await getSchool(ctx);
         const existing = await ctx.db.query("gradeSettings")
             .withIndex("by_school", q => q.eq("schoolId", school._id))
             .first();
+        if (args.sixAssessments) {
+            if (args.sixAssessments.length > 300) throw new ConvexError("قائمة المواد أكبر من المعقول");
+            // going back to five would hide marks already in the sixth column
+            for (const key of (existing?.sixAssessments ?? DEFAULT_SIX).filter(k => !args.sixAssessments!.includes(k))) {
+                const [trackKey, subjectName] = key.split("|");
+                const [grade, track] = trackKey.split("-");
+                const rows = await ctx.db.query("studentGrades")
+                    .withIndex("by_subject", q => q.eq("schoolId", school._id).eq("subjectName", subjectName))
+                    .collect();
+                if (rows.some(r => r.grade === Number(grade) && r.track === track && r.a6 !== undefined)) {
+                    throw new ConvexError(`«${subjectName}» (${trackKey}): توجد درجات مرصودة في التقييم السادس. امسحها أولًا ثم اجعلها 5 تقييمات.`);
+                }
+            }
+        }
         if (existing) {
             await ctx.db.patch(existing._id, args);
         } else {
@@ -246,6 +280,7 @@ export const updateSettings = adminMutation({
                 excellenceThreshold: args.excellenceThreshold ?? 4.5,
                 assessmentLabels: args.assessmentLabels ?? DEFAULT_LABELS,
                 includedGrades: args.includedGrades ?? DEFAULT_INCLUDED_GRADES,
+                sixAssessments: args.sixAssessments,
             });
         }
     },
@@ -351,7 +386,7 @@ export const getCoverage = query({
         const settings = await ctx.db.query("gradeSettings")
             .withIndex("by_school", (q: any) => q.eq("schoolId", school._id))
             .first();
-        const labels = SLOTS.map((_, i) => settings?.assessmentLabels?.[i]?.trim() || DEFAULT_LABELS[i]);
+        const labels = labelsOf(settings?.assessmentLabels);
 
         // How many marks exist per class+subject, and in which assessment slots
         const seen = new Map<string, { entries: number; slots: Set<string> }>();
@@ -371,7 +406,7 @@ export const getCoverage = query({
         const cells: {
             className: string; grade: number; track: string; subjectName: string;
             studentCount: number; entries: number; slots: string[]; recorded: boolean;
-            due: number; late: number;
+            due: number; late: number; total: number;
         }[] = [];
 
         for (const cls of classes) {
@@ -389,8 +424,10 @@ export const getCoverage = query({
 
             for (const subjectName of planned) {
                 const acc = seen.get(`${cls.name}|${subjectName}`);
-                const due = dueByNow(weeks, planEntries, subjectName, cls.grade, SLOTS.length);
+                const total = slotsOf(settings?.sixAssessments, cls.grade, track, subjectName).length;
+                const due = dueByNow(weeks, planEntries, subjectName, cls.grade, total);
                 cells.push({
+                    total,
                     due,
                     late: Math.max(0, due - (acc ? acc.slots.size : 0)),
                     className: cls.name,
@@ -407,15 +444,16 @@ export const getCoverage = query({
 
         const missing = cells.filter(c => !c.recorded);
 
-        // Which of the five assessments each subject (or class) has actually
-        // recorded, and in how many of its sheets — «رصدنا تقييمين من خمسة».
+        // Which assessments each subject (or class) has actually recorded, and
+        // in how many of the sheets that have that column — «تقييمين من خمسة».
         const slotTally = (mine: typeof cells) => SLOTS.map((slot, i) => ({
             slot,
             label: labels[i],
             sheets: mine.filter(c => c.slots.includes(slot)).length,
-        }));
-        const slotsDone = (tally: { sheets: number }[], expected: number) =>
-            tally.filter(t => t.sheets === expected).length;
+            of: mine.filter(c => c.total > i).length,
+        })).filter(t => t.of > 0);
+        const slotsDone = (tally: { sheets: number; of: number }[]) =>
+            tally.filter(t => t.sheets === t.of).length;
 
         return {
             labels,
@@ -437,7 +475,7 @@ export const getCoverage = query({
                     recorded: mine.filter(c => c.recorded).length,
                     missingClasses: mine.filter(c => !c.recorded).map(c => c.className),
                     assessments,
-                    assessmentsDone: slotsDone(assessments, mine.length),
+                    assessmentsDone: slotsDone(assessments),
                     assessmentsStarted: assessments.filter(a => a.sheets > 0).length,
                 };
             }).sort((a, b) => (a.recorded / a.expected) - (b.recorded / b.expected)),
@@ -453,7 +491,7 @@ export const getCoverage = query({
                     recorded: mine.filter(c => c.recorded).length,
                     missingSubjects: mine.filter(c => !c.recorded).map(c => c.subjectName),
                     assessments,
-                    assessmentsDone: slotsDone(assessments, mine.length),
+                    assessmentsDone: slotsDone(assessments),
                     assessmentsStarted: assessments.filter(a => a.sheets > 0).length,
                 };
             }).sort((a, b) => (a.grade - b.grade)
@@ -617,7 +655,7 @@ export const setAssessmentMax = mutation({
     args: {
         className: v.string(),
         subjectName: v.string(),
-        which: v.union(v.literal("a1"), v.literal("a2"), v.literal("a3"), v.literal("a4"), v.literal("a5")),
+        which: slotArg,
         max: v.number(),
         updatedBy: v.optional(v.string()),
     },
@@ -653,18 +691,18 @@ export const upsertGrade = mutation({
         grade: v.number(),
         track: v.string(),
         subjectName: v.string(),
-        a1: v.optional(v.union(v.number(), v.string(), v.null())),
-        a2: v.optional(v.union(v.number(), v.string(), v.null())),
-        a3: v.optional(v.union(v.number(), v.string(), v.null())),
-        a4: v.optional(v.union(v.number(), v.string(), v.null())),
-        a5: v.optional(v.union(v.number(), v.string(), v.null())),
+        a1: markArg, a2: markArg, a3: markArg, a4: markArg, a5: markArg, a6: markArg,
         updatedBy: v.optional(v.string()),
     },
     handler: async (ctx, args) => {
         const school = await getSchool(ctx);
         // Each mark against the total of its own assessment
         const maxes = await sheetMaxes(ctx, school._id, args.className, args.subjectName);
-        for (const slot of SLOTS) validateAssessment(args[slot], maxes[slot]);
+        const slots = await sheetSlots(ctx, school._id, args.grade, args.track, args.subjectName);
+        for (const slot of SLOTS) {
+            assertSlot(slots, slot, args[slot]);
+            validateAssessment(args[slot], maxes[slot]);
+        }
 
         const all = await ctx.db.query("studentGrades")
             .withIndex("by_class_subject", q =>
@@ -688,6 +726,7 @@ export const upsertGrade = mutation({
         if (args.a3 !== undefined) data.a3 = args.a3 ?? undefined;
         if (args.a4 !== undefined) data.a4 = args.a4 ?? undefined;
         if (args.a5 !== undefined) data.a5 = args.a5 ?? undefined;
+        if (args.a6 !== undefined) data.a6 = args.a6 ?? undefined;
 
         // Clearing the last mark should remove the record, not leave a blank row
         // behind — otherwise the class looks "graded" while every cell is empty.
@@ -707,7 +746,7 @@ export const upsertGrade = mutation({
 });
 
 function isBlankGradeRow(row: any): boolean {
-    const hasMark = (["a1", "a2", "a3", "a4", "a5"] as const)
+    const hasMark = SLOTS
         .some(k => row[k] !== undefined && row[k] !== null && row[k] !== "");
     return !hasMark && !row.notes?.trim();
 }
@@ -720,7 +759,7 @@ export const fillAssessment = mutation({
         subjectName: v.string(),
         grade: v.number(),
         track: v.string(),
-        which: v.union(v.literal("a1"), v.literal("a2"), v.literal("a3"), v.literal("a4"), v.literal("a5")),
+        which: slotArg,
         value: v.union(v.number(), v.string()),
         studentNames: v.array(v.string()),
         // Off by default: already-entered marks are left alone.
@@ -729,6 +768,7 @@ export const fillAssessment = mutation({
     },
     handler: async (ctx, args) => {
         const school = await getSchool(ctx);
+        assertSlot(await sheetSlots(ctx, school._id, args.grade, args.track, args.subjectName), args.which, args.value);
         validateAssessment(args.value, (await sheetMaxes(ctx, school._id, args.className, args.subjectName))[args.which]);
 
         const existing = await ctx.db.query("studentGrades")
@@ -786,7 +826,7 @@ export const restoreAssessment = mutation({
         subjectName: v.string(),
         grade: v.number(),
         track: v.string(),
-        which: v.union(v.literal("a1"), v.literal("a2"), v.literal("a3"), v.literal("a4"), v.literal("a5")),
+        which: slotArg,
         entries: v.array(v.object({
             studentName: v.string(),
             value: v.union(v.number(), v.string(), v.null()),
@@ -796,7 +836,11 @@ export const restoreAssessment = mutation({
     handler: async (ctx, args) => {
         const school = await getSchool(ctx);
         const restoreMax = (await sheetMaxes(ctx, school._id, args.className, args.subjectName))[args.which];
-        for (const e of args.entries) validateAssessment(e.value, restoreMax);
+        const slots = await sheetSlots(ctx, school._id, args.grade, args.track, args.subjectName);
+        for (const e of args.entries) {
+            assertSlot(slots, args.which, e.value);
+            validateAssessment(e.value, restoreMax);
+        }
 
         const existing = await ctx.db.query("studentGrades")
             .withIndex("by_class_subject", q =>
@@ -848,7 +892,7 @@ export const restoreAssessment = mutation({
 export const updateAssessment = mutation({
     args: {
         id: v.id("studentGrades"),
-        which: v.union(v.literal("a1"), v.literal("a2"), v.literal("a3"), v.literal("a4"), v.literal("a5")),
+        which: slotArg,
         value: v.union(v.number(), v.string(), v.null()),
         updatedBy: v.optional(v.string()),
     },
@@ -858,6 +902,7 @@ export const updateAssessment = mutation({
 
         const existing = await ctx.db.get(args.id);
         if (existing) {
+            assertSlot(await sheetSlots(ctx, existing.schoolId, existing.grade, existing.track, existing.subjectName), args.which, args.value);
             validateAssessment(args.value, (await sheetMaxes(ctx, existing.schoolId, existing.className, existing.subjectName))[args.which]);
         }
         if (existing && isBlankGradeRow({ ...existing, ...patch })) {
